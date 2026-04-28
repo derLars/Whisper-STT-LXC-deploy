@@ -140,7 +140,7 @@ log "[6/8] Building whisper.cpp with GPU support..."
 # IMPORTANT: The CUDA stubs at /usr/local/cuda-12.8/lib64/stubs contain a fake libcuda.so
 # that only works for compilation. At link-time we must use the REAL driver library
 # from the host bind-mount at /usr/lib/x86_64-linux-gnu/libcuda.so
-BUILD_ARGS="-DGGML_CUDA=ON -DCMAKE_EXE_LINKER_FLAGS=-L/usr/lib/x86_64-linux-gnu"
+BUILD_ARGS="-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real;120a-real -DCMAKE_EXE_LINKER_FLAGS=-L/usr/lib/x86_64-linux-gnu"
 if [ "$GPU_DETECTED" = true ]; then
     BUILD_ARGS="$BUILD_ARGS -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 -DCMAKE_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu"
 fi
