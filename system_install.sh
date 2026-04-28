@@ -71,10 +71,12 @@ fi
 
 # --- CUDA Toolkit Installation (GPU only) ---
 if [ "$GPU_DETECTED" = true ]; then
+    # Set default CUDA prefix always (used in PATH even on re-runs)
+    CUDA_PREFIX="/usr/local/cuda-12.8"
+    
     # Check if CUDA 12.8 is already installed
     if [ -d /usr/local/cuda-12.8 ]; then
         log "[3/8] CUDA 12.8 already installed, skipping CUDA setup."
-        CUDA_PREFIX="/usr/local/cuda-12.8"
     else
         log "[3/8] Installing CUDA Toolkit 12.8 (required for RTX 50-series / compute 12.0+)..."
         log "  WARNING: This downloads ~3.6GB. This may take a while."
@@ -91,12 +93,10 @@ if [ "$GPU_DETECTED" = true ]; then
         # Also install cublas for whisper.cpp
         apt-get install -y cublas-cuda-12
         
-        CUDA_PREFIX="/usr/local/cuda-12.8"
-        
         log "  CUDA 12.8 installed successfully."
     fi
     
-    # Set CUDA environment
+    # Set CUDA environment (always, both fresh install and re-run)
     export PATH=$CUDA_PREFIX/bin:$PATH
     export LD_LIBRARY_PATH=$CUDA_PREFIX/lib64:/usr/lib/x86_64-linux-gnu:$LD_LIBRARY_PATH
     
