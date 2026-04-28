@@ -21,8 +21,27 @@ log "=== Whisper.cpp STT Server Installation/Update ==="
 log "This script will install whisper.cpp with GPU support."
 log ""
 
+# --- Network auto-config (DHCP on eth0) ---
+if ! ip addr show eth0 2>/dev/null | grep -q 'inet '; then
+    log "[1/8] Configuring network (eth0 DHCP)..."
+    if ! grep -q 'auto eth0' /etc/network/interfaces 2>/dev/null; then
+        cat >> /etc/network/interfaces << EOF
+
+auto eth0
+iface eth0 inet dhcp
+EOF
+    fi
+    ip link set eth0 up 2>/dev/null && dhclient eth0 2>/dev/null || true
+fi
+
+# --- Git check ---
+if ! command -v git &>/dev/null; then
+    log "[1/8] Installing git..."
+    apt-get update -qq && apt-get install -y -qq git
+fi
+
 # --- System Dependencies ---
-log "[1/7] Installing system dependencies..."
+log "[2/8] Installing system dependencies..."
 apt-get update
 apt-get install -y \
     build-essential cmake git ffmpeg curl wget \
@@ -37,27 +56,27 @@ if command -v nvidia-smi &> /dev/null; then
     GPU_NAME=$(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null | head -n1)
     COMPUTE_CAP=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -n1 | tr -d '[:space:]')
     GPU_DETECTED=true
-    log "[2/7] NVIDIA GPU detected: $GPU_NAME (compute $COMPUTE_CAP)"
+    log "[3/8] NVIDIA GPU detected: $GPU_NAME (compute $COMPUTE_CAP)"
 elif [ -e /dev/nvidia0 ]; then
     # LXC container with GPU passthrough (nvidia-smi not available inside container)
     GPU_DETECTED=true
-    log "[2/7] NVIDIA GPU device detected (/dev/nvidia0) - LXC passthrough"
+    log "[3/8] NVIDIA GPU device detected (/dev/nvidia0) - LXC passthrough"
     if [ -f /usr/lib/x86_64-linux-gnu/libcuda.so ]; then
         COMPUTE_CAP=$(cat /sys/class/nvidia0/device/compute_cap 2>/dev/null || echo "unknown")
-        log "  CUDA libraries present"
+        log "  CUDA libraries present at /usr/lib/x86_64-linux-gnu/"
     fi
 else
-    log "[2/7] No NVIDIA GPU detected. Will install CPU-only version."
+    log "[3/8] No NVIDIA GPU detected. Will install CPU-only version."
 fi
 
 # --- CUDA Toolkit Installation (GPU only) ---
 if [ "$GPU_DETECTED" = true ]; then
     # Check if CUDA 12.8 is already installed
     if [ -d /usr/local/cuda-12.8 ]; then
-        log "[3/7] CUDA 12.8 already installed, skipping CUDA setup."
+        log "[3/8] CUDA 12.8 already installed, skipping CUDA setup."
         CUDA_PREFIX="/usr/local/cuda-12.8"
     else
-        log "[3/7] Installing CUDA Toolkit 12.8 (required for RTX 50-series / compute 12.0+)..."
+        log "[3/8] Installing CUDA Toolkit 12.8 (required for RTX 50-series / compute 12.0+)..."
         log "  WARNING: This downloads ~3.6GB. This may take a while."
         
         # Add NVIDIA CUDA repository
@@ -86,25 +105,26 @@ if [ "$GPU_DETECTED" = true ]; then
         NVCC_VERSION=$(nvcc --version | grep "release" | sed -n 's/.*release \([0-9]\+\.[0-9]\+\).*/\1/p')
         log "  nvcc version: $NVCC_VERSION"
     fi
+    log "  CUDA libraries OK - using host-bound driver libraries."
 else
-    log "[3/7] Skipping CUDA installation (CPU mode)."
+    log "[3/8] Skipping CUDA installation (CPU mode)."
 fi
 
 # --- Application Directory ---
 if [ -d "$APP_DIR" ]; then
-    log "[4/7] Existing installation found. Stopping server and updating."
+    log "[4/8] Existing installation found. Stopping server and updating."
     systemctl stop whisper 2>/dev/null || true
     cd $APP_DIR
     # Backup old build
     mv build build.bak 2>/dev/null || true
 else
-    log "[4/7] Creating application directory."
+    log "[4/8] Creating application directory."
     mkdir -p $APP_DIR
     cd $APP_DIR
 fi
 
 # --- Clone/Update whisper.cpp ---
-log "[5/7] Downloading/Updating whisper.cpp..."
+log "[5/8] Downloading/Updating whisper.cpp..."
 if [ -d "$APP_DIR/.git" ]; then
     log "  Pulling latest changes..."
     cd $APP_DIR && git pull
@@ -115,11 +135,14 @@ else
 fi
 
 # --- Build whisper.cpp ---
-log "[6/7] Building whisper.cpp with GPU support..."
+log "[6/8] Building whisper.cpp with GPU support..."
 
-BUILD_ARGS="-DGGML_CUDA=ON"
+# IMPORTANT: The CUDA stubs at /usr/local/cuda-12.8/lib64/stubs contain a fake libcuda.so
+# that only works for compilation. At link-time we must use the REAL driver library
+# from the host bind-mount at /usr/lib/x86_64-linux-gnu/libcuda.so
+BUILD_ARGS="-DGGML_CUDA=ON -DCMAKE_EXE_LINKER_FLAGS=-L/usr/lib/x86_64-linux-gnu"
 if [ "$GPU_DETECTED" = true ]; then
-    BUILD_ARGS="$BUILD_ARGS -DCUDAToolkit_ROOT=$CUDA_PREFIX -DCMAKE_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu"
+    BUILD_ARGS="$BUILD_ARGS -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 -DCMAKE_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu"
 fi
 
 rm -rf build
@@ -127,7 +150,7 @@ cmake -B build $BUILD_ARGS
 cmake --build build -j$(nproc)
 
 # --- Download Model ---
-log "[7/7] Downloading whisper model..."
+log "[7/8] Downloading whisper model..."
 mkdir -p $MODEL_DIR
 
 # Use base.en model (good quality, reasonable size)
@@ -142,7 +165,7 @@ else
 fi
 
 # --- Systemd Service ---
-log "Configuring systemd service..."
+log "[8/8] Configuring systemd service..."
 cat <<EOF > $SERVICE_FILE
 [Unit]
 Description=whisper.cpp HTTP API Server
@@ -152,8 +175,8 @@ After=network.target
 Type=simple
 User=root
 WorkingDirectory=$APP_DIR
-Environment="PATH=$CUDA_PREFIX/bin:/usr/local/cuda/bin:\$PATH"
-Environment="LD_LIBRARY_PATH=$CUDA_PREFIX/lib64:/usr/lib/x86_64-linux-gnu:\$LD_LIBRARY_PATH"
+Environment="PATH=/usr/local/cuda-12.8/bin:/usr/local/cuda/bin:\$PATH"
+Environment="LD_LIBRARY_PATH=/usr/local/cuda-12.8/lib64:/usr/lib/x86_64-linux-gnu:\$LD_LIBRARY_PATH"
 ExecStart=$APP_DIR/build/bin/whisper-server -m $MODEL_FILE --host 0.0.0.0 --port 8000
 Restart=on-failure
 RestartSec=5
