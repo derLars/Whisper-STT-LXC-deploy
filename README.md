@@ -35,7 +35,7 @@ See [QUICK_START.md](QUICK_START.md) for detailed instructions.
 - **Container**: LXC with GPU passthrough (or bare-metal)
 - **GPU**: NVIDIA GPU with CUDA support
 - **RAM**: 4GB minimum (8GB recommended)
-- **Disk**: 5GB free space for models
+- **Disk**: 12GB free space (CUDA toolkit ~5GB + build temp space ~3-4GB + models)
 - **Driver**: NVIDIA driver installed (for LXC: use `--no-kernel-module`)
 
 ## 📦 What's Included
