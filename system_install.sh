@@ -142,12 +142,19 @@ log "[6/8] Building whisper.cpp with GPU support..."
 # from the host bind-mount at /usr/lib/x86_64-linux-gnu/libcuda.so
 BUILD_ARGS="-DGGML_CUDA=ON -DGGML_NATIVE=OFF -DCMAKE_CUDA_ARCHITECTURES=50-virtual;61-virtual;70-virtual;75-virtual;80-virtual;86-real;89-real;120a-real -DCMAKE_EXE_LINKER_FLAGS=-L/usr/lib/x86_64-linux-gnu"
 if [ "$GPU_DETECTED" = true ]; then
-    BUILD_ARGS="$BUILD_ARGS -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 -DCMAKE_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu"
+    BUILD_ARGS="$BUILD_ARGS -DCUDAToolkit_ROOT=/usr/local/cuda-12.8 -DCMAKE_LIBRARY_PATH=/usr/lib/x86_64-linux-gnu -DCUDA_DRIVER_LIBRARY=/usr/lib/x86_64-linux-gnu/libcuda.so"
 fi
+
+apt-get install -y patchelf 2>/dev/null || true
 
 rm -rf build
 cmake -B build $BUILD_ARGS
 cmake --build build -j$(nproc)
+
+# Fix rpath in libggml-cuda.so so it finds the real libcuda.so.1 from host
+if [ "$GPU_DETECTED" = true ]; then
+    find build -name "libggml-cuda.so*" -exec patchelf --set-rpath /usr/lib/x86_64-linux-gnu:\$ORIGIN {} \; 2>/dev/null || true
+fi
 
 # --- Download Model ---
 log "[7/8] Downloading whisper model..."
